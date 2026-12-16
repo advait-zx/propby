@@ -13,13 +13,29 @@ const MAX_BODY = 2_000_000;
 const sessions = new Map();
 const subscribers = new Map();
 let db = { users: [], listings: [], rooms: [], messages: [] };
-if (fs.existsSync(dataFile)) db = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
-fs.mkdirSync(dataDir, { recursive: true });
-const save = () => {
-  const tmp = dataFile + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
-  fs.renameSync(tmp, dataFile);
-};
+let save;
+if (process.env.DATABASE_URL) {
+  // A single JSONB record preserves prototype data on hosts with ephemeral filesystems.
+  const { Pool } = await import('pg');
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 3 });
+  await pool.query('CREATE TABLE IF NOT EXISTS app_state (key text PRIMARY KEY, data jsonb NOT NULL)');
+  const existing = await pool.query("SELECT data FROM app_state WHERE key = 'main'");
+  if (existing.rows.length) db = existing.rows[0].data;
+  let pending = Promise.resolve();
+  save = () => {
+    const snapshot = JSON.stringify(db);
+    pending = pending.catch(() => {}).then(() => pool.query("INSERT INTO app_state (key, data) VALUES ('main', $1::jsonb) ON CONFLICT (key) DO UPDATE SET data = EXCLUDED.data", [snapshot]));
+    return pending;
+  };
+} else {
+  if (fs.existsSync(dataFile)) db = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
+  fs.mkdirSync(dataDir, { recursive: true });
+  save = async () => {
+    const tmp = dataFile + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
+    fs.renameSync(tmp, dataFile);
+  };
+}
 const id = () => crypto.randomUUID();
 const now = () => new Date().toISOString();
 const json = (res, status, value) => {
@@ -68,7 +84,7 @@ export const server = http.createServer(async (req, res) => {
       if (db.users.some(u => u.email === b.email.toLowerCase())) return error(res, 409, 'Email already registered');
       const salt = crypto.randomBytes(16).toString('hex');
       const user = { id: id(), name: b.name.trim(), email: b.email.toLowerCase(), role: b.role, salt, hash: crypto.scryptSync(b.password, salt, 64).toString('hex') };
-      db.users.push(user); save();
+      db.users.push(user); await save();
       return login(res, user, req);
     }
     if (pathname === '/api/login' && method === 'POST') {
@@ -105,17 +121,17 @@ export const server = http.createServer(async (req, res) => {
         const b = await body(req);
         const validation = validateListing(b); if (validation) return error(res, 400, validation);
         const listing = { id: id(), ownerId: user.id, title: b.title.trim(), description: b.description.trim(), price: Number(b.price), area: Number(b.area), location: b.location.trim(), lat: Number(b.lat), lng: Number(b.lng), image: b.image || '', createdAt: now() };
-        db.listings.push(listing); save(); return json(res, 201, listingView(listing));
+        db.listings.push(listing); await save(); return json(res, 201, listingView(listing));
       }
       const listingMatch = pathname.match(/^\/api\/listings\/([^/]+)$/);
       if (listingMatch && ['PUT', 'DELETE'].includes(method)) {
         const listing = db.listings.find(l => l.id === listingMatch[1]);
         if (!listing) return error(res, 404, 'Listing not found');
         if (listing.ownerId !== user.id) return error(res, 403, 'You can manage only your listings');
-        if (method === 'DELETE') { db.listings = db.listings.filter(l => l.id !== listing.id); save(); return json(res, 200, { ok: true }); }
+        if (method === 'DELETE') { db.listings = db.listings.filter(l => l.id !== listing.id); await save(); return json(res, 200, { ok: true }); }
         const b = await body(req); const validation = validateListing(b); if (validation) return error(res, 400, validation);
         Object.assign(listing, { title: b.title.trim(), description: b.description.trim(), price: Number(b.price), area: Number(b.area), location: b.location.trim(), lat: Number(b.lat), lng: Number(b.lng), image: b.image || '' });
-        save(); return json(res, 200, listingView(listing));
+        await save(); return json(res, 200, listingView(listing));
       }
       if (pathname === '/api/rooms' && method === 'GET') return json(res, 200, db.rooms.filter(r => r.memberIds.includes(user.id) && db.listings.some(l => l.id === r.listingId)).map(r => roomView(r, user.id)));
       if (pathname === '/api/rooms' && method === 'POST') {
@@ -123,7 +139,7 @@ export const server = http.createServer(async (req, res) => {
         if (!listing) return error(res, 404, 'Listing not found');
         if (listing.ownerId === user.id) return error(res, 400, 'This is your listing');
         let room = db.rooms.find(r => r.listingId === listing.id && r.memberIds.includes(user.id));
-        if (!room) { room = { id: id(), listingId: listing.id, memberIds: [user.id, listing.ownerId], createdAt: now() }; db.rooms.push(room); save(); emit(listing.ownerId, 'room', { roomId: room.id }); }
+        if (!room) { room = { id: id(), listingId: listing.id, memberIds: [user.id, listing.ownerId], createdAt: now() }; db.rooms.push(room); await save(); emit(listing.ownerId, 'room', { roomId: room.id }); }
         return json(res, 200, roomView(room, user.id));
       }
       const messagesMatch = pathname.match(/^\/api\/rooms\/([^/]+)\/messages$/);
@@ -133,7 +149,7 @@ export const server = http.createServer(async (req, res) => {
         if (method === 'POST') {
           const b = await body(req); if (!requireText(b.text, 2000)) return error(res, 400, 'Message must be 1–2000 characters');
           const message = { id: id(), roomId: room.id, senderId: user.id, text: b.text.trim(), createdAt: now() };
-          db.messages.push(message); save();
+          db.messages.push(message); await save();
           for (const member of room.memberIds) emit(member, 'message', message);
           return json(res, 201, message);
         }

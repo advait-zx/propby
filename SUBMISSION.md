@@ -5,9 +5,9 @@ The email requests a GitHub repository, working demo, short video, technical doc
 Before replying:
 
 1. Run `npm test` and the two-session browser walkthrough in `README.md`.
-2. Host the Node server on an HTTPS service with persistent data, then repeat both audio and video call tests from separate networks. Add a TURN relay if either call fails to connect.
+2. Connect the hosted Render web service to Free Render Postgres using `DATABASE_URL`, redeploy, and verify a listing survives a web-service restart. The candidate has tested hosted audio and video calls; repeat after the storage change.
 3. Record a short walkthrough showing buyer/seller accounts, a property listing, chat, incoming call, acceptance, two-way media, and hangup.
-4. Put this source in your GitHub account. Keep `data/` excluded. Add the public repository and live demo links below.
+4. Push this source update to GitHub. Keep `data/` excluded. The project repository is `https://github.com/advait-zx/propby` and the live demo is `https://propby.onrender.com/`.
 5. Review `TECHNICAL.md`, especially the limitations and AI assistance section. Add your CareBridge link, your actual role in that project, résumé, and personal details.
 
 ## Reply template

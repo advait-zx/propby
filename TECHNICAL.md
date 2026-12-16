@@ -4,7 +4,7 @@
 
 - **Client:** vanilla JavaScript, HTML, CSS. A responsive phone layout keeps the prototype easy to run and demonstrate in two browser sessions. It is a mobile web app rather than a native app.
 - **Backend:** Node.js built-in HTTP and crypto modules, REST endpoints, Server-Sent Events (SSE) for live updates and signaling. No install-time dependencies.
-- **Storage:** JSON file on disk, with an atomic temporary-file rename. Appropriate for a single-process prototype only.
+- **Storage:** JSON file on disk locally, with an atomic temporary-file rename. When `DATABASE_URL` is provided, the same prototype state is stored in one PostgreSQL JSONB row so it survives web-service restarts. Appropriate for a single-process prototype only.
 - **Calls:** browser WebRTC peer connections and `getUserMedia`. The backend relays invitations, acceptance/rejection, SDP offers/answers, ICE candidates, and hangups. Media flows peer to peer.
 - **Maps:** OpenStreetMap embed for viewing a listing; latitude/longitude inputs or device geolocation for tagging.
 
@@ -59,9 +59,9 @@ The receiver starts camera/microphone capture after accepting. The caller starts
 
 ## Validation and limitations
 
-`npm test` covers the backend access and signaling path. An actual two-device audio/video call must be verified in a browser before submission; the current environment could not reach the locally running server through its browser surface. No hosted link or demonstration video has been produced.
+`npm test` covers the backend access and signaling path. The candidate reported successful hosted audio and video calls. A demonstration video has not yet been produced. The PostgreSQL path still needs to be deployed and checked after a Render restart.
 
-This is a prototype: it has no TURN relay, push notifications, call history, rate limiting, password reset, moderation, persistent sessions, multi-process signaling, or database migration support. A real deployment should use PostgreSQL or MongoDB, shared session storage, HTTPS, a TURN service, object storage for images, and stronger operational monitoring. The current two-person room is a basic meeting room; group calls are outside this version.
+This is a prototype: it has no TURN relay, push notifications, call history, rate limiting, password reset, moderation, persistent sessions, multi-process signaling, or database migration support. The PostgreSQL storage is a single JSONB record, not a normalized schema; it is intended only for this demo. Render Free Postgres expires after 30 days. A real deployment should use normalized tables, shared session storage, HTTPS, a TURN service, object storage for images, and stronger operational monitoring. The current two-person room is a basic meeting room; group calls are outside this version.
 
 ## AI assistance
 

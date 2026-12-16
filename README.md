@@ -4,13 +4,14 @@ A phone-sized land marketplace prototype with buyer, seller, and broker accounts
 
 ## Run locally
 
-Requires Node.js 20 or later. No package installation is needed.
+Requires Node.js 20 or later.
 
 ```bash
+npm install
 npm start
 ```
 
-Open `http://localhost:3000` in a browser. To test two users on one computer, use a normal window and an incognito window. To use two physical devices, deploy the server behind HTTPS; browser camera and microphone access requires a secure context. The server stores prototype data in `data/db.json` (excluded from Git).
+Open `http://localhost:3000` in a browser. To test two users on one computer, use a normal window and an incognito window. To use two physical devices, deploy the server behind HTTPS; browser camera and microphone access requires a secure context. Locally, the server stores prototype data in `data/db.json` (excluded from Git). When `DATABASE_URL` is set, it stores the same data in PostgreSQL.
 
 ```bash
 npm test
@@ -34,8 +35,8 @@ See [TECHNICAL.md](TECHNICAL.md) for the data model, API, calling flow, privacy 
 
 ## Deployment requirements
 
-Run the Node server on an HTTPS host that supports long-lived HTTP connections. Do not deploy as a static-only site: the API and signaling endpoint must run continuously. Set `PORT` if the host requires it. For a public demo, provide a persistent data volume or replace the JSON store. Test audio and video between two distinct networks before sharing a demo link; the included public STUN server may not connect through restrictive NATs without a TURN relay.
+Run the Node server on an HTTPS host that supports long-lived HTTP connections. Do not deploy as a static-only site: the API and signaling endpoint must run continuously. Set `PORT` if the host requires it. On Render Free, create a Free Postgres database and set the web service's `DATABASE_URL` to that database's **internal URL**. The app creates its table automatically. Free Render Postgres expires after 30 days and has no backups. Test audio and video between two distinct networks before sharing a demo link; the included public STUN server may not connect through restrictive NATs without a TURN relay.
 
 ## Submission status
 
-The source is ready for review locally. A public GitHub repository, hosted demo, APK, and demonstration video are **not included** in this folder. Publish only after you have tested the live call and confirmed that the source and documentation accurately represent your work.
+Source: https://github.com/advait-zx/propby. Hosted demo: https://propby.onrender.com/. An APK and demonstration video are **not included**. Review the code and documentation before final submission.
