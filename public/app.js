@@ -171,7 +171,7 @@ function callHtml() {
   const c = state.call; if (!c) return '';
   const other = c.peer?.name || 'LandConnect member';
   const video = c.mode === 'video' && !['incoming','ringing'].includes(c.status);
-  return `<div class="call-screen">${video ? `<div class="video-grid"><video id="remoteVideo" autoplay playsinline></video><div class="fallback" id="remoteFallback">Connecting video…</div><video id="localVideo" autoplay muted playsinline></video></div>` : `<div class="call-avatar">${initials(other)}</div>`}<h2 style="${video ? 'position:absolute;bottom:145px' : ''}">${esc(other)}</h2><p style="${video ? 'position:absolute;bottom:118px' : ''}">${c.status === 'incoming' ? `Incoming ${c.mode} call` : c.status === 'ringing' ? 'Ringing…' : c.status === 'connecting' ? 'Connecting…' : `${c.mode === 'video' ? 'Video' : 'Audio'} call`}</p>${c.mode === 'audio' ? '<audio id="remoteAudio" autoplay></audio>' : ''}<div class="call-actions">${c.status === 'incoming' ? `<button id="reject" class="hang" title="Decline">✕</button><button id="accept" style="background:#2eac76" title="Accept">☎</button>` : `<button id="mute" title="Mute microphone">♩</button>${c.mode === 'video' ? `<button id="camera" title="Toggle camera">▣</button>` : ''}<button id="hang" class="hang" title="End call">✕</button>`}</div></div>`;
+  return `<div class="call-screen">${video ? `<div class="video-grid"><video id="remoteVideo" autoplay playsinline></video><div class="fallback" id="remoteFallback">Connecting video…</div><video id="localVideo" autoplay muted playsinline></video></div>` : `<div class="call-avatar">${initials(other)}</div>`}<h2 style="${video ? 'position:absolute;bottom:145px' : ''}">${esc(other)}</h2><p style="${video ? 'position:absolute;bottom:118px' : ''}">${c.status === 'incoming' ? `Incoming ${c.mode} call` : c.status === 'ringing' ? 'Ringing…' : c.status === 'failed' ? 'Connection failed. Try another network.' : c.status === 'connecting' ? 'Connecting…' : `${c.mode === 'video' ? 'Video' : 'Audio'} call`}</p>${c.mode === 'audio' ? '<audio id="remoteAudio" autoplay playsinline></audio>' : ''}${c.audioBlocked ? `<button class="btn sound-prompt" id="enableSound" ${video ? 'style="bottom:205px"' : ''}>Tap to hear sound</button>` : ''}<div class="call-actions">${c.status === 'incoming' ? `<button id="reject" class="hang" title="Decline">✕</button><button id="accept" style="background:#2eac76" title="Accept">☎</button>` : `<button id="mute" title="Mute microphone">♩</button>${c.mode === 'video' ? `<button id="camera" title="Toggle camera">▣</button>` : ''}<button id="hang" class="hang" title="End call">✕</button>`}</div></div>`;
 }
 function renderCall() {
   callLayer.innerHTML = callHtml();
@@ -181,8 +181,19 @@ function renderCall() {
   document.querySelector('#hang')?.addEventListener('click', () => endCall(true));
   document.querySelector('#mute')?.addEventListener('click', e => { const track = c.stream?.getAudioTracks()[0]; if (track) { track.enabled = !track.enabled; e.target.style.background = track.enabled ? '' : '#b67842'; } });
   document.querySelector('#camera')?.addEventListener('click', e => { const track = c.stream?.getVideoTracks()[0]; if (track) { track.enabled = !track.enabled; e.target.style.background = track.enabled ? '' : '#b67842'; } });
+  document.querySelector('#enableSound')?.addEventListener('click', async () => { const media = document.querySelector('#remoteVideo, #remoteAudio'); try { await media.play(); c.audioBlocked = false; document.querySelector('#enableSound')?.remove(); } catch { toast('Browser blocked sound. Check site sound settings.'); } });
   if (c.stream && document.querySelector('#localVideo')) document.querySelector('#localVideo').srcObject = c.stream;
-  if (c.remoteStream) { const video = document.querySelector('#remoteVideo'), audio = document.querySelector('#remoteAudio'); if (video) { video.srcObject = c.remoteStream; document.querySelector('#remoteFallback')?.remove(); } if (audio) audio.srcObject = c.remoteStream; }
+  if (c.remoteStream?.getTracks().length) {
+    const media = document.querySelector('#remoteVideo, #remoteAudio');
+    if (media) {
+      media.srcObject = c.remoteStream;
+      media.muted = false;
+      media.volume = 1;
+      const playback = media.play();
+      playback?.catch(error => { if (state.call === c && error.name === 'NotAllowedError' && !c.audioBlocked) { c.audioBlocked = true; renderCall(); } });
+      document.querySelector('#remoteFallback')?.remove();
+    }
+  }
 }
 async function startCall(mode) {
   if (state.call) return toast('Finish the current call first');
@@ -199,8 +210,13 @@ async function prepareMedia() {
   c.pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
   c.stream.getTracks().forEach(track => c.pc.addTrack(track, c.stream));
   c.pc.onicecandidate = e => { if (e.candidate && state.call?.id === c.id) signal('ice', e.candidate.toJSON()).catch(console.error); };
-  c.pc.ontrack = e => { e.streams[0]?.getTracks().forEach(t => { if (!c.remoteStream.getTracks().some(x => x.id === t.id)) c.remoteStream.addTrack(t); }); c.status = 'connected'; renderCall(); };
-  c.pc.onconnectionstatechange = () => { if (['failed','disconnected'].includes(c.pc.connectionState) && state.call?.id === c.id) toast('Connection interrupted'); };
+  c.pc.ontrack = e => { if (!c.remoteStream.getTracks().some(t => t.id === e.track.id)) c.remoteStream.addTrack(e.track); renderCall(); };
+  c.pc.onconnectionstatechange = () => {
+    if (state.call !== c) return;
+    if (c.pc.connectionState === 'connected') { c.status = 'connected'; renderCall(); }
+    if (c.pc.connectionState === 'failed') { c.status = 'failed'; renderCall(); toast('Call could not connect. Try another network.'); }
+    if (c.pc.connectionState === 'disconnected') { c.status = 'connecting'; renderCall(); toast('Connection interrupted'); }
+  };
   renderCall();
 }
 async function flushIce() { const c = state.call; while (c?.pendingIce.length && c.pc?.remoteDescription) await c.pc.addIceCandidate(c.pendingIce.shift()); }

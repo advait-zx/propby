@@ -57,6 +57,8 @@ Caller                        Server/SSE                      Receiver
 
 The receiver starts camera/microphone capture after accepting. The caller starts capture after receiving acceptance. Incoming ICE candidates are buffered until the remote description is set. Both sides close tracks and peer connections when the call ends. Rejected calls do not request device access.
 
+The client attaches each incoming track to a remote media stream and explicitly starts playback. If the browser blocks sound playback, the call screen offers a tap-to-hear button. The call shows connected only after the peer connection reports it; a failed connection asks the user to try another network.
+
 ## Challenges and solutions
 
 - **Call negotiation timing:** SDP and ICE can arrive at different times. The client queues ICE candidates until the remote description exists.
