@@ -36,6 +36,7 @@ if (process.env.DATABASE_URL) {
     fs.renameSync(tmp, dataFile);
   };
 }
+db.representationRequests ||= [];
 const id = () => crypto.randomUUID();
 const now = () => new Date().toISOString();
 const json = (res, status, value) => {
@@ -44,6 +45,7 @@ const json = (res, status, value) => {
 };
 const error = (res, status, message) => json(res, status, { error: message });
 const publicUser = u => ({ id: u.id, name: u.name, role: u.role });
+const meView = u => ({ ...publicUser(u), discoverable: u.role === 'buyer' && u.discoverable === true });
 const cookies = req => Object.fromEntries((req.headers.cookie || '').split(';').map(x => x.trim().split('=').map(decodeURIComponent)).filter(x => x.length === 2));
 const auth = req => {
   const token = cookies(req).lc_session;
@@ -64,8 +66,8 @@ const emit = (userId, event, payload) => {
   for (const res of subscribers.get(userId) || []) res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
 };
 const roomFor = (roomId, userId) => db.rooms.find(r => r.id === roomId && r.memberIds.includes(userId));
-const listingView = l => ({ ...l, owner: publicUser(db.users.find(u => u.id === l.ownerId)) });
-const roomView = (r, userId) => ({ ...r, listing: listingView(db.listings.find(l => l.id === r.listingId)), peer: publicUser(db.users.find(u => u.id === r.memberIds.find(m => m !== userId))) });
+const listingView = l => ({ ...l, owner: publicUser(db.users.find(u => u.id === l.ownerId)), brokers: db.representationRequests.filter(r => r.listingId === l.id && r.status === 'approved').map(r => db.users.find(u => u.id === r.brokerId)).filter(Boolean).map(publicUser) });
+const roomView = (r, userId) => ({ ...r, listing: r.listingId ? listingView(db.listings.find(l => l.id === r.listingId)) : null, peer: publicUser(db.users.find(u => u.id === r.memberIds.find(m => m !== userId))) });
 const staticTypes = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
 
 export const server = http.createServer(async (req, res) => {
@@ -101,7 +103,7 @@ export const server = http.createServer(async (req, res) => {
       return json(res, 200, { ok: true });
     }
     if (pathname === '/api/me' && method === 'GET') {
-      const user = auth(req); return user ? json(res, 200, publicUser(user)) : error(res, 401, 'Sign in required');
+      const user = auth(req); return user ? json(res, 200, meView(user)) : error(res, 401, 'Sign in required');
     }
     if (pathname === '/api/events' && method === 'GET') {
       const user = auth(req); if (!user) return error(res, 401, 'Sign in required');
@@ -115,6 +117,52 @@ export const server = http.createServer(async (req, res) => {
     }
     if (pathname.startsWith('/api/')) {
       const user = auth(req); if (!user) return error(res, 401, 'Sign in required');
+      if (pathname === '/api/me/discovery' && method === 'POST') {
+        if (user.role !== 'buyer') return error(res, 403, 'Only buyers can change broker discovery');
+        const b = await body(req);
+        if (typeof b.discoverable !== 'boolean') return error(res, 400, 'Choose whether brokers can find you');
+        user.discoverable = b.discoverable; await save();
+        for (const broker of db.users.filter(u => u.role === 'broker')) emit(broker.id, 'discovery', {});
+        return json(res, 200, meView(user));
+      }
+      if (pathname === '/api/broker/buyers' && method === 'GET') {
+        if (user.role !== 'broker') return error(res, 403, 'Broker access only');
+        return json(res, 200, db.users.filter(u => u.role === 'buyer' && u.discoverable === true).map(publicUser));
+      }
+      if (pathname === '/api/representation' && method === 'GET') {
+        if (user.role === 'buyer') return error(res, 403, 'Seller or broker access only');
+        const visible = db.representationRequests.filter(r => user.role === 'broker' ? r.brokerId === user.id : db.listings.some(l => l.id === r.listingId && l.ownerId === user.id));
+        return json(res, 200, visible.map(r => ({ ...r, broker: publicUser(db.users.find(u => u.id === r.brokerId)), listing: listingView(db.listings.find(l => l.id === r.listingId)) })));
+      }
+      if (pathname === '/api/representation' && method === 'POST') {
+        if (user.role !== 'broker') return error(res, 403, 'Broker access only');
+        const b = await body(req); const listing = db.listings.find(l => l.id === b.listingId);
+        if (!listing || db.users.find(u => u.id === listing.ownerId)?.role !== 'seller') return error(res, 404, 'Seller listing not found');
+        if (db.representationRequests.some(r => r.listingId === listing.id && r.brokerId === user.id && ['pending', 'approved'].includes(r.status))) return error(res, 409, 'Request already exists');
+        const request = { id: id(), listingId: listing.id, brokerId: user.id, status: 'pending', createdAt: now() };
+        db.representationRequests.push(request); await save(); emit(listing.ownerId, 'representation', { listingId: listing.id });
+        return json(res, 201, request);
+      }
+      const representationMatch = pathname.match(/^\/api\/representation\/([^/]+)$/);
+      if (representationMatch && method === 'POST') {
+        const request = db.representationRequests.find(r => r.id === representationMatch[1]);
+        const listing = request && db.listings.find(l => l.id === request.listingId);
+        if (!listing) return error(res, 404, 'Request not found');
+        if (user.role !== 'seller' || listing.ownerId !== user.id) return error(res, 403, 'Only the seller can respond');
+        if (request.status !== 'pending') return error(res, 409, 'Request already handled');
+        const b = await body(req); if (!['approved', 'rejected'].includes(b.status)) return error(res, 400, 'Choose approve or reject');
+        request.status = b.status; await save(); emit(request.brokerId, 'representation', { listingId: listing.id });
+        return json(res, 200, request);
+      }
+      if (representationMatch && method === 'DELETE') {
+        const request = db.representationRequests.find(r => r.id === representationMatch[1]);
+        const listing = request && db.listings.find(l => l.id === request.listingId);
+        if (!listing) return error(res, 404, 'Request not found');
+        if (user.id !== request.brokerId && user.id !== listing.ownerId) return error(res, 403, 'Request access denied');
+        db.representationRequests = db.representationRequests.filter(r => r.id !== request.id); await save();
+        emit(user.id === request.brokerId ? listing.ownerId : request.brokerId, 'representation', { listingId: listing.id });
+        return json(res, 200, { ok: true });
+      }
       if (pathname === '/api/listings' && method === 'GET') return json(res, 200, db.listings.map(listingView).sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
       if (pathname === '/api/listings' && method === 'POST') {
         if (user.role === 'buyer') return error(res, 403, 'Only sellers and brokers can publish');
@@ -128,18 +176,28 @@ export const server = http.createServer(async (req, res) => {
         const listing = db.listings.find(l => l.id === listingMatch[1]);
         if (!listing) return error(res, 404, 'Listing not found');
         if (listing.ownerId !== user.id) return error(res, 403, 'You can manage only your listings');
-        if (method === 'DELETE') { db.listings = db.listings.filter(l => l.id !== listing.id); await save(); return json(res, 200, { ok: true }); }
+        if (method === 'DELETE') { db.listings = db.listings.filter(l => l.id !== listing.id); db.representationRequests = db.representationRequests.filter(r => r.listingId !== listing.id); await save(); return json(res, 200, { ok: true }); }
         const b = await body(req); const validation = validateListing(b); if (validation) return error(res, 400, validation);
         Object.assign(listing, { title: b.title.trim(), description: b.description.trim(), price: Number(b.price), area: Number(b.area), location: b.location.trim(), lat: Number(b.lat), lng: Number(b.lng), image: b.image || '' });
         await save(); return json(res, 200, listingView(listing));
       }
-      if (pathname === '/api/rooms' && method === 'GET') return json(res, 200, db.rooms.filter(r => r.memberIds.includes(user.id) && db.listings.some(l => l.id === r.listingId)).map(r => roomView(r, user.id)));
+      if (pathname === '/api/rooms' && method === 'GET') return json(res, 200, db.rooms.filter(r => r.memberIds.includes(user.id) && (!r.listingId || db.listings.some(l => l.id === r.listingId))).map(r => roomView(r, user.id)));
       if (pathname === '/api/rooms' && method === 'POST') {
         const b = await body(req); const listing = db.listings.find(l => l.id === b.listingId);
         if (!listing) return error(res, 404, 'Listing not found');
-        if (listing.ownerId === user.id) return error(res, 400, 'This is your listing');
-        let room = db.rooms.find(r => r.listingId === listing.id && r.memberIds.includes(user.id));
-        if (!room) { room = { id: id(), listingId: listing.id, memberIds: [user.id, listing.ownerId], createdAt: now() }; db.rooms.push(room); await save(); emit(listing.ownerId, 'room', { roomId: room.id }); }
+        const contactId = b.contactId || listing.ownerId;
+        if (contactId !== listing.ownerId && !db.representationRequests.some(r => r.listingId === listing.id && r.brokerId === contactId && r.status === 'approved')) return error(res, 403, 'Broker is not approved for this listing');
+        if (contactId === user.id) return error(res, 400, 'This is your listing');
+        let room = db.rooms.find(r => r.listingId === listing.id && r.memberIds.includes(user.id) && r.memberIds.includes(contactId));
+        if (!room) { room = { id: id(), listingId: listing.id, memberIds: [user.id, contactId], createdAt: now() }; db.rooms.push(room); await save(); emit(contactId, 'room', { roomId: room.id }); }
+        return json(res, 200, roomView(room, user.id));
+      }
+      if (pathname === '/api/rooms/direct' && method === 'POST') {
+        if (user.role !== 'broker') return error(res, 403, 'Broker access only');
+        const b = await body(req); const buyer = db.users.find(u => u.id === b.buyerId && u.role === 'buyer' && u.discoverable === true);
+        if (!buyer) return error(res, 404, 'Buyer not available for broker contact');
+        let room = db.rooms.find(r => !r.listingId && r.memberIds.includes(user.id) && r.memberIds.includes(buyer.id));
+        if (!room) { room = { id: id(), memberIds: [user.id, buyer.id], topic: 'Broker introduction', createdAt: now() }; db.rooms.push(room); await save(); emit(buyer.id, 'room', { roomId: room.id }); }
         return json(res, 200, roomView(room, user.id));
       }
       const messagesMatch = pathname.match(/^\/api\/rooms\/([^/]+)\/messages$/);
@@ -180,7 +238,7 @@ function login(res, user, req) {
   sessions.set(token, { userId: user.id, expires: Date.now() + 7 * 86400000 });
   const secure = req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
   res.setHeader('set-cookie', `lc_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800${secure}`);
-  return json(res, 200, publicUser(user));
+  return json(res, 200, meView(user));
 }
 function validateListing(b) {
   if (!requireText(b.title, 100) || !requireText(b.description, 2000) || !requireText(b.location, 120)) return 'Enter title, description, and location';

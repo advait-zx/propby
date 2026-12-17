@@ -7,6 +7,7 @@ Record a 2–3 minute walkthrough using two browser sessions or a laptop and pho
 3. **0:45–1:10:** Sign in as a buyer in the second session. Open that listing, enter its private room, and exchange a message.
 4. **1:10–1:40:** Start an audio call. Show the incoming call, accept it, speak briefly, mute, and end.
 5. **1:40–2:15:** Start a video call. Show the incoming call, accept it, show two-way video, toggle camera, and end.
-6. **2:15–2:40:** Show the GitHub README and mention Node.js, SSE signaling, WebRTC, and PostgreSQL-backed demo storage. State the known limits: mobile web rather than APK, no TURN relay, and no background call notifications.
+6. **2:15–2:35:** Show the broker Network, buyer discovery toggle, seller approval, and the approved broker contact on a seller listing.
+7. **2:35–2:55:** Show the GitHub README and mention Node.js, SSE signaling, WebRTC, and PostgreSQL-backed demo storage. State the known limits: mobile web rather than APK, no TURN relay, and no background call notifications.
 
 Upload the video somewhere the evaluation team can open without requesting access, then add its link to the reply email.

@@ -17,7 +17,7 @@ Open `http://localhost:3000` in a browser. To test two users on one computer, us
 npm test
 ```
 
-The test checks registration, role enforcement, listing creation, room access, messaging, and delivery of an incoming call signal over Server-Sent Events.
+The test checks registration, role enforcement, listing creation, broker discovery and seller approval, room access, messaging, and delivery of an incoming call signal over Server-Sent Events.
 
 ## Demo walkthrough
 
@@ -26,6 +26,8 @@ The test checks registration, role enforcement, listing creation, room access, m
 3. Send a message and verify it appears in both sessions.
 4. In the buyer's room, press the phone button for audio or the video button for video. The seller sees an incoming call and can reject or accept it.
 5. On acceptance, allow browser camera/microphone access. Verify the two-way stream, mute/camera toggles, and end-call button. Test again with the other call type.
+6. Sign in as the **Buyer** and enable **Let brokers find me** in Profile. Sign in as a **Broker** in a third session, open **Network**, and message the buyer. The buyer and broker can chat or call in their private room.
+7. In the broker's **Network**, open a seller listing and press **Ask to represent**. The seller approves the request in **My land**. Buyers can then open that listing and choose to message the approved broker. The seller can remove the broker later.
 
 Keep both sessions open during calls. Use headphones if both are on the same computer to avoid feedback. For a video recording, capture the two sessions side by side and show the invitation, acceptance, live streams, and hangup.
 

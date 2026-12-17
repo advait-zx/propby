@@ -1,7 +1,7 @@
 const app = document.querySelector('#app');
 const callLayer = document.createElement('div');
 document.body.append(callLayer);
-const state = { me: null, view: 'home', authMode: 'login', role: 'buyer', listings: [], rooms: [], room: null, messages: [], listing: null, edit: null, search: '', call: null, eventSource: null };
+const state = { me: null, view: 'home', authMode: 'login', role: 'buyer', listings: [], rooms: [], room: null, messages: [], listing: null, edit: null, search: '', buyers: [], representation: [], call: null, eventSource: null };
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => `₹${Number(n).toLocaleString('en-IN')}`;
 const api = async (path, options = {}) => {
@@ -18,7 +18,7 @@ const mapUrl = (lat, lng) => {
   const a = Number(lat), b = Number(lng), d = .012;
   return `https://www.openstreetmap.org/export/embed.html?bbox=${b-d}%2C${a-d}%2C${b+d}%2C${a+d}&layer=mapnik&marker=${a}%2C${b}`;
 };
-const icon = { home: '⌂', chats: '◉', list: '▣', profile: '●' };
+const icon = { home: '⌂', chats: '◉', list: '▣', network: '◎', profile: '●' };
 
 function render() {
   if (!state.me) { app.innerHTML = authHtml(); bindAuth(); return; }
@@ -28,10 +28,11 @@ function render() {
   if (state.view === 'home') bindHome();
   if (state.view === 'detail') bindDetail();
   if (state.view === 'list') bindListings();
+  if (state.view === 'network') bindNetwork();
   if (state.view === 'form') bindForm();
   if (state.view === 'chats') bindChats();
   if (isChat) bindChat();
-  if (state.view === 'profile') document.querySelector('#logout')?.addEventListener('click', logout);
+  if (state.view === 'profile') bindProfile();
 }
 function authHtml() {
   const register = state.authMode === 'register';
@@ -47,13 +48,13 @@ function bindAuth() {
   };
 }
 function headerHtml() {
-  if (state.view === 'chat' && state.room) return `<header class="top"><div class="chat-head"><button class="back" id="back">‹</button><div class="avatar">${initials(state.room.peer.name)}</div><div class="name">${esc(state.room.peer.name)}<small>${esc(state.room.listing.title)}</small></div><button class="icon-btn" id="audioCall" title="Audio call">☎</button><button class="icon-btn" id="videoCall" title="Video call">▣</button></div></header>`;
+  if (state.view === 'chat' && state.room) return `<header class="top"><div class="chat-head"><button class="back" id="back">‹</button><div class="avatar">${initials(state.room.peer.name)}</div><div class="name">${esc(state.room.peer.name)}<small>${esc(state.room.listing?.title || state.room.topic)}</small></div><button class="icon-btn" id="audioCall" title="Audio call">☎</button><button class="icon-btn" id="videoCall" title="Video call">▣</button></div></header>`;
   if (['detail', 'form'].includes(state.view)) return `<header class="top"><div class="toprow"><button class="back" id="back">‹</button><div class="brand">Land<em>Connect</em></div><span style="width:30px"></span></div></header>`;
-  const subtitles = { home: 'Land that feels like possibility', list: 'Manage your properties', chats: 'Your private conversations', profile: 'Your account' };
+  const subtitles = { home: 'Land that feels like possibility', list: 'Manage your properties', network: 'Connect buyers and sellers', chats: 'Your private conversations', profile: 'Your account' };
   return `<header class="top"><div class="toprow"><div><div class="eyebrow">THE LAND MARKETPLACE</div><div class="brand">Land<em>Connect</em></div></div><div class="avatar">${initials(state.me.name)}</div></div><p class="subtitle">${subtitles[state.view] || ''}</p></header>`;
 }
 function navHtml() {
-  const items = [['home','Explore'],['chats','Chats'],['list',state.me.role === 'buyer' ? 'Saved' : 'My land'],['profile','Profile']];
+  const items = [['home','Explore'],['chats','Chats'],['list',state.me.role === 'buyer' ? 'Saved' : 'My land'],...(state.me.role === 'broker' ? [['network','Network']] : []),['profile','Profile']];
   return `<nav class="tabs">${items.map(([v,label]) => `<button class="tab ${state.view === v ? 'active' : ''}" data-view="${v}"><span>${icon[v]}</span>${label}</button>`).join('')}</nav>`;
 }
 function pageHtml() {
@@ -61,9 +62,10 @@ function pageHtml() {
     case 'home': return `<div class="hero"><div><div class="eyebrow">EXPLORE WITH CONFIDENCE</div><h1>Find your next<br>piece of earth.</h1><p>Browse land and talk directly to owners.</p></div></div><div class="search"><span>⌕</span><input id="search" placeholder="Search by land or location" value="${esc(state.search)}"></div><div class="section-title"><h2>Available land</h2><span class="muted">${state.listings.length} listings</span></div><div id="listingResults">${listingCards()}</div>`;
     case 'detail': return detailHtml();
     case 'list': return listHtml();
+    case 'network': return networkHtml();
     case 'form': return formHtml();
     case 'chats': return chatsHtml();
-    case 'profile': return `<div class="panel"><div class="profile-row"><div class="avatar">${initials(state.me.name)}</div><div><h2>${esc(state.me.name)}</h2><p>${esc(state.me.role[0].toUpperCase() + state.me.role.slice(1))} account</p></div></div></div><div class="panel"><h3>Private by design</h3><p class="muted">Conversations and calls stay inside LandConnect. Your email address and phone number are never shown to other members.</p></div><button class="btn ghost wide" id="logout">Sign out</button>`;
+    case 'profile': return `<div class="panel"><div class="profile-row"><div class="avatar">${initials(state.me.name)}</div><div><h2>${esc(state.me.name)}</h2><p>${esc(state.me.role[0].toUpperCase() + state.me.role.slice(1))} account</p></div></div></div>${state.me.role === 'buyer' ? `<div class="panel"><h3>Broker discovery</h3><p class="muted">Allow brokers to see your name and start a private conversation. Your email stays hidden.</p><label class="toggle-row"><input id="discoverable" type="checkbox" ${state.me.discoverable ? 'checked' : ''}> Let brokers find me</label></div>` : ''}<div class="panel"><h3>Private by design</h3><p class="muted">Conversations and calls stay inside LandConnect. Your email address and phone number are never shown to other members.</p></div><button class="btn ghost wide" id="logout">Sign out</button>`;
   }
 }
 function listingCards(list = state.listings.filter(l => `${l.title} ${l.location}`.toLowerCase().includes(state.search.toLowerCase()))) {
@@ -73,20 +75,26 @@ function listingCards(list = state.listings.filter(l => `${l.title} ${l.location
 function detailHtml() {
   const l = state.listing; if (!l) return '';
   const own = l.ownerId === state.me.id;
-  return `<div class="detail"><div class="detail-media">${l.image ? `<img src="${l.image}" alt="${esc(l.title)}">` : ''}</div><span class="pill">${esc(l.owner.role)} listing</span><h1>${esc(l.title)}</h1><div class="muted">⌖ ${esc(l.location)}</div><div class="stats"><div class="stat"><small>Asking price</small><strong>${money(l.price)}</strong></div><div class="stat"><small>Land area</small><strong>${esc(l.area)} acres</strong></div></div><h3>About this land</h3><p class="muted" style="line-height:1.6;white-space:pre-wrap">${esc(l.description)}</p><h3>Location</h3><iframe class="map" loading="lazy" title="Land location map" src="${mapUrl(l.lat,l.lng)}"></iframe><p class="hint">Coordinates: ${l.lat}, ${l.lng}. <a target="_blank" rel="noopener" href="https://www.openstreetmap.org/?mlat=${l.lat}&mlon=${l.lng}#map=14/${l.lat}/${l.lng}">Open larger map</a></p><div class="spacer"></div>${own ? `<div class="actions"><button class="btn secondary" id="editListing">Edit</button><button class="btn danger" id="deleteListing">Delete</button></div>` : `<button class="btn wide" id="contactOwner">Message ${esc(l.owner.name)} →</button>`}</div>`;
+  return `<div class="detail"><div class="detail-media">${l.image ? `<img src="${l.image}" alt="${esc(l.title)}">` : ''}</div><span class="pill">${esc(l.owner.role)} listing</span><h1>${esc(l.title)}</h1><div class="muted">⌖ ${esc(l.location)}</div><div class="stats"><div class="stat"><small>Asking price</small><strong>${money(l.price)}</strong></div><div class="stat"><small>Land area</small><strong>${esc(l.area)} acres</strong></div></div><h3>About this land</h3><p class="muted" style="line-height:1.6;white-space:pre-wrap">${esc(l.description)}</p><h3>Location</h3><iframe class="map" loading="lazy" title="Land location map" src="${mapUrl(l.lat,l.lng)}"></iframe><p class="hint">Coordinates: ${l.lat}, ${l.lng}. <a target="_blank" rel="noopener" href="https://www.openstreetmap.org/?mlat=${l.lat}&mlon=${l.lng}#map=14/${l.lat}/${l.lng}">Open larger map</a></p><div class="spacer"></div>${own ? `<div class="actions"><button class="btn secondary" id="editListing">Edit</button><button class="btn danger" id="deleteListing">Delete</button></div>` : `<button class="btn wide" id="contactOwner">Message ${esc(l.owner.name)} →</button>`}${l.brokers?.length ? `<div class="section-title"><h2>Seller-approved brokers</h2></div>${l.brokers.map(b => `<div class="contact-row"><span>${esc(b.name)}</span>${b.id !== state.me.id ? `<button class="btn secondary" data-contact-broker="${b.id}">Message</button>` : '<span class="muted">You</span>'}</div>`).join('')}` : ''}</div>`;
 }
 function listHtml() {
   if (state.me.role === 'buyer') return `<div class="empty"><div class="emoji">◈</div><h3>Explore the marketplace</h3><p>Buyers can browse land and start private conversations with sellers and brokers.</p><button class="btn" data-view="home">Explore land</button></div>`;
   const mine = state.listings.filter(l => l.ownerId === state.me.id);
-  return `<button class="btn wide" id="newListing">＋ Add land listing</button><div class="section-title"><h2>My listings</h2><span class="muted">${mine.length} total</span></div>${listingCards(mine)}`;
+  const requests = state.me.role === 'seller' ? state.representation.filter(r => ['pending', 'approved'].includes(r.status)) : [];
+  return `<button class="btn wide" id="newListing">＋ Add land listing</button>${requests.length ? `<div class="section-title"><h2>Broker requests</h2></div>${requests.map(r => `<div class="panel"><strong>${esc(r.broker.name)}</strong><p class="muted">${esc(r.listing.title)} · ${r.status === 'pending' ? 'Wants to represent your listing' : 'Approved broker'}</p><div class="actions">${r.status === 'pending' ? `<button class="btn" data-representation-approve="${r.id}">Approve</button><button class="btn secondary" data-representation-reject="${r.id}">Decline</button>` : `<button class="btn secondary" data-representation-remove="${r.id}">Remove broker</button>`}</div></div>`).join('')}` : ''}<div class="section-title"><h2>My listings</h2><span class="muted">${mine.length} total</span></div>${listingCards(mine)}`;
+}
+function networkHtml() {
+  if (state.me.role !== 'broker') return '';
+  const sellerListings = state.listings.filter(l => l.owner.role === 'seller');
+  return `<div class="panel"><h3>Broker network</h3><p class="muted">Find buyers who chose broker discovery. Ask sellers for permission before representing their land. Chat and call privately.</p></div><div class="section-title"><h2>Available buyers</h2><span class="muted">${state.buyers.length}</span></div>${state.buyers.length ? state.buyers.map(b => `<div class="contact-row"><span><strong>${esc(b.name)}</strong><small>Buyer</small></span><button class="btn secondary" data-contact-buyer="${b.id}">Message</button></div>`).join('') : `<div class="empty"><h3>No buyers visible yet</h3><p>Buyers can enable broker discovery in Profile.</p></div>`}<div class="section-title"><h2>Seller listings</h2><span class="muted">${sellerListings.length}</span></div>${sellerListings.length ? sellerListings.map(l => { const r = [...state.representation].reverse().find(x => x.listingId === l.id); return `<div class="panel"><strong>${esc(l.title)}</strong><p class="muted">${esc(l.owner.name)} · ${esc(l.location)} · ${money(l.price)}</p><div class="actions"><button class="btn secondary" data-detail="${l.id}">View</button>${r?.status === 'approved' ? `<button class="btn ghost" data-representation-remove="${r.id}">Stop representing</button>` : r?.status === 'pending' ? `<button class="btn ghost" data-representation-remove="${r.id}">Withdraw request</button>` : `<button class="btn" data-representation-request="${l.id}">Ask to represent</button>`}</div>${r ? `<p class="hint">Status: ${esc(r.status)}</p>` : ''}</div>`; }).join('') : `<div class="empty"><h3>No seller listings yet</h3></div>`}`;
 }
 function formHtml() {
   const l = state.edit || {};
   return `<h2 style="font:800 22px Manrope,sans-serif">${state.edit ? 'Edit listing' : 'Add land listing'}</h2><form id="listingForm" class="form panel"><div class="field"><label>Title</label><input name="title" required maxlength="100" value="${esc(l.title)}" placeholder="e.g. Green valley plot"></div><div class="field"><label>Description</label><textarea name="description" required maxlength="2000" placeholder="Describe access, terrain, utilities, and nearby landmarks">${esc(l.description)}</textarea></div><div class="field-row"><div class="field"><label>Price (₹)</label><input name="price" type="number" min="1" required value="${esc(l.price)}"></div><div class="field"><label>Area (acres)</label><input name="area" type="number" min="0.01" step="any" required value="${esc(l.area)}"></div></div><div class="field"><label>Location name</label><input name="location" required maxlength="120" value="${esc(l.location)}" placeholder="City, district, state"></div><div class="field-row"><div class="field"><label>Latitude</label><input name="lat" type="number" min="-90" max="90" step="any" required value="${esc(l.lat)}" placeholder="12.9716"></div><div class="field"><label>Longitude</label><input name="lng" type="number" min="-180" max="180" step="any" required value="${esc(l.lng)}" placeholder="77.5946"></div></div><button type="button" class="btn secondary" id="myLocation">⌖ Use my location</button><div class="field"><label>Property image</label><div class="upload"><input name="image" type="file" accept="image/png,image/jpeg,image/webp"><p>JPEG, PNG, or WebP under 1 MB</p></div></div><button class="btn wide" type="submit">${state.edit ? 'Save changes' : 'Publish listing'}</button></form>`;
 }
 function chatsHtml() {
-  if (!state.rooms.length) return `<div class="empty"><div class="emoji">◉</div><h3>No conversations yet</h3><p>Open a land listing and message its owner to start a private room.</p><button class="btn" data-view="home">Explore land</button></div>`;
-  return `<div class="panel" style="padding:0 15px">${state.rooms.map(r => `<button class="chat-list-item" data-room="${r.id}"><span class="avatar">${initials(r.peer.name)}</span><span class="meta"><strong>${esc(r.peer.name)}</strong><small>${esc(r.listing.title)}</small></span><span>›</span></button>`).join('')}</div>`;
+  if (!state.rooms.length) return `<div class="empty"><div class="emoji">◉</div><h3>No conversations yet</h3><p>Open a land listing to message its owner, or use the broker Network to contact a buyer.</p><button class="btn" data-view="home">Explore land</button></div>`;
+  return `<div class="panel" style="padding:0 15px">${state.rooms.map(r => `<button class="chat-list-item" data-room="${r.id}"><span class="avatar">${initials(r.peer.name)}</span><span class="meta"><strong>${esc(r.peer.name)}</strong><small>${esc(r.listing?.title || r.topic)}</small></span><span>›</span></button>`).join('')}</div>`;
 }
 function chatHtml() {
   return `<div class="chat-body" id="chatBody">${state.messages.length ? state.messages.map(m => `<div class="bubble ${m.senderId === state.me.id ? 'mine' : ''}">${esc(m.text)}<small>${time(m.createdAt)}</small></div>`).join('') : `<div class="empty"><div class="emoji">✦</div><h3>Conversation started</h3><p>Ask about the land or start a private call.</p></div>`}</div><form class="composer" id="messageForm"><input name="text" aria-label="Message" maxlength="2000" autocomplete="off" placeholder="Type a message…" required><button class="btn" aria-label="Send message">➤</button></form>`;
@@ -102,10 +110,27 @@ function bindHome() {
 }
 function bindDetail() {
   document.querySelector('#contactOwner')?.addEventListener('click', async () => { try { const room = await post('/rooms', { listingId: state.listing.id }); await refreshRooms(); await openRoom(room.id); } catch(e) { toast(e.message); } });
+  document.querySelectorAll('[data-contact-broker]').forEach(el => el.onclick = async () => { try { const room = await post('/rooms', { listingId: state.listing.id, contactId: el.dataset.contactBroker }); await refreshRooms(); await openRoom(room.id); } catch(e) { toast(e.message); } });
   document.querySelector('#editListing')?.addEventListener('click', () => { state.edit = state.listing; state.view = 'form'; render(); });
   document.querySelector('#deleteListing')?.addEventListener('click', async () => { if (!confirm('Delete this listing?')) return; try { await api('/listings/' + state.listing.id, { method: 'DELETE' }); await refreshListings(); state.view = 'list'; render(); toast('Listing deleted'); } catch(e) { toast(e.message); } });
 }
-function bindListings() { document.querySelector('#newListing')?.addEventListener('click', () => { state.edit = null; state.view = 'form'; render(); }); }
+function bindListings() {
+  document.querySelector('#newListing')?.addEventListener('click', () => { state.edit = null; state.view = 'form'; render(); });
+  bindRepresentation();
+}
+function bindNetwork() {
+  bindRepresentation();
+  document.querySelectorAll('[data-contact-buyer]').forEach(el => el.onclick = async () => { try { const room = await post('/rooms/direct', { buyerId: el.dataset.contactBuyer }); await refreshRooms(); await openRoom(room.id); } catch(e) { toast(e.message); } });
+}
+function bindRepresentation() {
+  document.querySelectorAll('[data-representation-request]').forEach(el => el.onclick = async () => { try { await post('/representation', { listingId: el.dataset.representationRequest }); await refreshRepresentation(); render(); toast('Request sent to seller'); } catch(e) { toast(e.message); } });
+  document.querySelectorAll('[data-representation-approve], [data-representation-reject]').forEach(el => el.onclick = async () => { try { await post('/representation/' + (el.dataset.representationApprove || el.dataset.representationReject), { status: el.dataset.representationApprove ? 'approved' : 'rejected' }); await Promise.all([refreshListings(), refreshRepresentation()]); render(); toast('Broker request updated'); } catch(e) { toast(e.message); } });
+  document.querySelectorAll('[data-representation-remove]').forEach(el => el.onclick = async () => { try { await api('/representation/' + el.dataset.representationRemove, { method: 'DELETE' }); await Promise.all([refreshListings(), refreshRepresentation()]); render(); toast('Broker connection removed'); } catch(e) { toast(e.message); } });
+}
+function bindProfile() {
+  document.querySelector('#logout')?.addEventListener('click', logout);
+  document.querySelector('#discoverable')?.addEventListener('change', async e => { try { state.me = await post('/me/discovery', { discoverable: e.target.checked }); toast(e.target.checked ? 'Brokers can find you' : 'Broker discovery turned off'); } catch(err) { e.target.checked = !e.target.checked; toast(err.message); } });
+}
 function bindForm() {
   const form = document.querySelector('#listingForm');
   document.querySelector('#myLocation').onclick = () => navigator.geolocation?.getCurrentPosition(p => { form.elements.namedItem('lat').value = p.coords.latitude.toFixed(6); form.elements.namedItem('lng').value = p.coords.longitude.toFixed(6); toast('Location added'); }, e => toast(e.message));
@@ -127,11 +152,15 @@ function bindChat() {
 }
 async function refreshListings() { state.listings = await api('/listings'); }
 async function refreshRooms() { state.rooms = await api('/rooms'); }
-async function refresh() { await Promise.all([refreshListings(), refreshRooms()]); }
+async function refreshRepresentation() { state.representation = state.me.role === 'buyer' ? [] : await api('/representation'); }
+async function refreshBuyers() { state.buyers = state.me.role === 'broker' ? await api('/broker/buyers') : []; }
+async function refresh() { await Promise.all([refreshListings(), refreshRooms(), refreshRepresentation(), refreshBuyers()]); }
 async function openRoom(roomId) { try { state.room = state.rooms.find(r => r.id === roomId); if (!state.room) { await refreshRooms(); state.room = state.rooms.find(r => r.id === roomId); } state.messages = await api(`/rooms/${roomId}/messages`); state.view = 'chat'; render(); } catch(e) { toast(e.message); } }
 function connectEvents() {
   state.eventSource?.close(); const es = new EventSource('/api/events'); state.eventSource = es;
   es.addEventListener('room', async () => { await refreshRooms(); if (state.view === 'chats') render(); else toast('New conversation'); });
+  es.addEventListener('representation', async () => { await Promise.all([refreshListings(), refreshRepresentation()]); if (['list', 'network', 'detail'].includes(state.view)) { if (state.listing) state.listing = state.listings.find(l => l.id === state.listing.id); render(); } else toast('Broker request updated'); });
+  es.addEventListener('discovery', async () => { await refreshBuyers(); if (state.view === 'network') render(); });
   es.addEventListener('message', e => { const m = JSON.parse(e.data); if (state.room?.id === m.roomId) { state.messages.push(m); if (state.view === 'chat') render(); } else toast('New message'); });
   es.addEventListener('signal', e => handleSignal(JSON.parse(e.data)).catch(err => { toast(err.message); endCall(false); }));
 }

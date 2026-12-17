@@ -16,7 +16,7 @@ async function request(pathname, method = 'GET', data, cookie = '') {
   return { status: res.status, data: await res.json(), cookie: res.headers.get('set-cookie')?.split(';')[0] || '' };
 }
 
-test('roles, listings, private rooms, messaging, and call signaling', async () => {
+test('roles, listings, broker connections, private rooms, and call signaling', async () => {
   try {
     const page = await fetch(base + '/');
     assert.equal(page.status, 200);
@@ -52,6 +52,37 @@ test('roles, listings, private rooms, messaging, and call signaling', async () =
     controller.abort();
     assert.equal((await request('/login', 'POST', { email: 'sita@example.com', password: 'wrongpass' })).status, 401);
     assert.equal((await request('/me', 'GET', undefined, seller.cookie)).data.name, 'Sita Seller');
+    const broker = await request('/register', 'POST', { name: 'Bala Broker', email: 'bala@example.com', password: 'password123', role: 'broker' });
+    assert.equal(broker.status, 200);
+    assert.deepEqual((await request('/broker/buyers', 'GET', undefined, broker.cookie)).data, []);
+    assert.equal((await request('/broker/buyers', 'GET', undefined, seller.cookie)).status, 403);
+    assert.equal((await request('/rooms/direct', 'POST', { buyerId: buyer.data.id }, broker.cookie)).status, 404);
+    assert.equal((await request('/me/discovery', 'POST', { discoverable: true }, seller.cookie)).status, 403);
+    assert.equal((await request('/me/discovery', 'POST', { discoverable: true }, buyer.cookie)).data.discoverable, true);
+    const buyers = await request('/broker/buyers', 'GET', undefined, broker.cookie);
+    assert.deepEqual(buyers.data, [{ id: buyer.data.id, name: 'Bina Buyer', role: 'buyer' }]);
+    const direct = await request('/rooms/direct', 'POST', { buyerId: buyer.data.id }, broker.cookie);
+    assert.equal(direct.status, 200);
+    assert.equal(direct.data.listing, null);
+    assert.equal((await request(`/rooms/${direct.data.id}/messages`, 'POST', { text: 'I can help find land' }, broker.cookie)).status, 201);
+    assert.equal((await request(`/rooms/${direct.data.id}/messages`, 'GET', undefined, buyer.cookie)).data[0].text, 'I can help find land');
+    assert.equal((await request(`/rooms/${direct.data.id}/signal`, 'POST', { type: 'invite', callId: 'broker-call', mode: 'audio' }, broker.cookie)).status, 200);
+    assert.equal((await request(`/rooms/${direct.data.id}/signal`, 'POST', { type: 'invite', callId: 'broker-call', mode: 'audio' }, outsider.cookie)).status, 403);
+    assert.equal((await request('/me/discovery', 'POST', { discoverable: false }, buyer.cookie)).data.discoverable, false);
+    assert.deepEqual((await request('/broker/buyers', 'GET', undefined, broker.cookie)).data, []);
+    const representation = await request('/representation', 'POST', { listingId: listing.data.id }, broker.cookie);
+    assert.equal(representation.status, 201);
+    assert.equal((await request('/representation', 'POST', { listingId: listing.data.id }, broker.cookie)).status, 409);
+    assert.equal((await request(`/representation/${representation.data.id}`, 'POST', { status: 'approved' }, broker.cookie)).status, 403);
+    assert.equal((await request('/rooms', 'POST', { listingId: listing.data.id, contactId: broker.data.id }, buyer.cookie)).status, 403);
+    assert.equal((await request(`/representation/${representation.data.id}`, 'POST', { status: 'approved' }, seller.cookie)).status, 200);
+    const represented = (await request('/listings', 'GET', undefined, buyer.cookie)).data[0];
+    assert.equal(represented.brokers[0].name, 'Bala Broker');
+    const brokerRoom = await request('/rooms', 'POST', { listingId: listing.data.id, contactId: broker.data.id }, buyer.cookie);
+    assert.equal(brokerRoom.status, 200);
+    assert.equal(brokerRoom.data.peer.id, broker.data.id);
+    assert.equal((await request(`/representation/${representation.data.id}`, 'DELETE', undefined, broker.cookie)).status, 200);
+    assert.equal((await request('/listings', 'GET', undefined, buyer.cookie)).data[0].brokers.length, 0);
   } finally {
     await new Promise(resolve => server.close(resolve));
     fs.rmSync(temp, { recursive: true, force: true });
